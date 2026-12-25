@@ -47,7 +47,7 @@ def fact_lines(source: SourceContext) -> list[tuple[str, list[tuple[str, JsonVal
         else:
             phrase = ", ".join(_value(value) for _, value in entries)
         lines.append((f"{markdown_value(fact_label(key))}: {phrase}", entries))
-    return lines[:9]
+    return lines
 
 
 def catalog_trace(source: SourceContext) -> list[TraceEntry]:

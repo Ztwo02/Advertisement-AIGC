@@ -1,44 +1,51 @@
-"""Command-line entry points for generating GEO artifacts and serving the console."""
+"""本地广告工作台与商品内容生成命令。"""
 
 import argparse
+import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 from .artifacts import write_artifacts
-from .evaluation import configure_eval
-from .examples import ROOT, read_input
-from .graph import NodeEvent, run_workflow
-from .image_pipeline import configure_images
-from .llm_client import LLMError
+
+if TYPE_CHECKING:
+    from .graph import NodeEvent
 
 
-def _progress(event: NodeEvent) -> None:
+def _progress(event: "NodeEvent") -> None:
     if event.status == "completed":
         tokens = event.input_tokens + event.output_tokens
         print(f"{event.node}  {event.elapsed_ms} ms  {tokens} tokens", file=sys.stderr)
     elif event.status == "retry":
-        print(f"{event.node} retry • {event.detail}", file=sys.stderr)
+        print(f"{event.node} 重试 · {event.detail}", file=sys.stderr)
 
 
 def generate(args: argparse.Namespace) -> int:
-    raw, scenario_request = read_input(args.input, args.scenario)
-    output = args.output or ROOT / "deliverables" / f"local-{uuid4().hex[:12]}"
+    # Keep the browser editor independent of the optional catalog stack.
+    try:
+        from .graph import run_workflow
+        from .llm_client import LLMError
+    except ModuleNotFoundError as error:
+        if (error.name or "").partition(".")[0] not in {"langgraph", "openai", "markdown_it"}:
+            raise
+        raise ValueError("商品长文工具需要完整依赖，请执行 python -m pip install -r requirements.txt") from None
+
+    output = args.output or Path("output") / uuid4().hex[:12]
     if output.exists():
-        raise FileExistsError(f"Output directory already exists: {output}")
-    result = run_workflow(
-        raw,
-        mock=args.mock,
-        use_json_word_count=args.use_json_word_count,
-        user_extra_request=args.user_extra_request if args.user_extra_request is not None else scenario_request,
-        on_event=_progress,
-    )
+        raise FileExistsError(f"输出目录已存在，请选择新目录。{output}")
+    raw = json.loads(args.input.read_text(encoding="utf-8-sig"))
+    try:
+        result = run_workflow(raw, use_json_word_count=args.use_json_word_count, on_event=_progress)
+    except LLMError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     if not result.qa.passed:
-        print(f"QA failed after {result.qa.attempts} attempt(s).", file=sys.stderr)
+        print(f"经过 {result.qa.attempts} 次生成，内容仍未通过校验。", file=sys.stderr)
         for issue in result.qa.checkpoints[-1].checks.issues:
-            print(f"  {issue.location} / {issue.code}: {issue.detail}", file=sys.stderr)
+            print(f"  {issue.location} / {issue.code} · {issue.detail}", file=sys.stderr)
         return 2
     write_artifacts(output, result.artifacts)
     print(output.resolve())
@@ -48,39 +55,32 @@ def generate(args: argparse.Namespace) -> int:
 def serve(args: argparse.Namespace) -> int:
     import uvicorn
 
-    uvicorn.run("src.web_app:app", host=args.host, port=args.port)
+    uvicorn.run("src.web_app:app", host="127.0.0.1", port=args.port)
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Generate grounded English GEO content.")
+    parser = argparse.ArgumentParser(description="广告制作工作台及电商内容工具")
     subcommands = parser.add_subparsers(required=True)
 
-    generation = subcommands.add_parser("generate", help="Generate and validate a Blog and PDP.")
-    generation.add_argument("input", type=Path, help="Path to a product JSON file.")
-    generation.add_argument("--output", type=Path, help="New output directory.")
-    generation.add_argument("--mock", action="store_true", help="Use the offline provider.")
-    generation.add_argument("--use-json-word-count", action="store_true", help="Use Blog bounds from the input.")
-    generation.add_argument("--scenario", choices=("normal", "unsupported_claim", "missing_data"), default="normal")
-    generation.add_argument("--user-extra-request", help="Optional untrusted request for the guard to isolate.")
-    generation.set_defaults(run=generate)
-
-    configure_eval(subcommands.add_parser("eval", help="Run the four catalog evaluation cases."))
-    configure_images(subcommands.add_parser("images", help="Prepare or run the product image pipeline."))
-
-    server = subcommands.add_parser("serve", help="Serve the FastAPI Web console.")
-    server.add_argument("--host", default="127.0.0.1")
-    server.add_argument("--port", type=int, default=8000)
+    server = subcommands.add_parser("serve", help="启动本地广告制作工作台")
+    server.add_argument("--port", type=int, default=8000, help="本地端口，默认 8000")
     server.set_defaults(run=serve)
+
+    generation = subcommands.add_parser("generate", help="生成并校验英文商品选购指南和详情页")
+    generation.add_argument("input", type=Path, help="商品 JSON 文件路径")
+    generation.add_argument("--output", type=Path, help="新输出目录，默认写入 output 下的独立目录")
+    generation.add_argument("--use-json-word-count", action="store_true", help="使用商品文件中的指南字数范围")
+    generation.set_defaults(run=generate)
 
     args = parser.parse_args(argv)
     try:
         return args.run(args)
     except ValidationError as error:
         for issue in error.errors(include_input=False, include_url=False, include_context=False):
-            print(f"{'.'.join(map(str, issue['loc']))}: {issue['msg']}", file=sys.stderr)
+            print(f"{'.'.join(map(str, issue['loc']))} · {issue['msg']}", file=sys.stderr)
         return 1
-    except (OSError, ValueError, LLMError) as error:
+    except (OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 1
 

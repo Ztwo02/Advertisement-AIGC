@@ -22,12 +22,11 @@ venv/
 .DS_Store
 Thumbs.db
 
-# Local assignment materials and run output
-/Phase1.md
-/Phase2.md
-/github.md
-/implementation_plan.md
-/AIGC_exam_data/
-/deliverables/images/raw/
-/deliverables/local-*/
+# 本地项目、图片与命令行输出
+/workspace/
+/output/
+*.sqlite3*
 *.tmp
+
+# 本地界面检查截图
+/.impeccable/review/

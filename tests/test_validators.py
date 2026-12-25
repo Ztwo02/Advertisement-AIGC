@@ -23,12 +23,12 @@ from src.validators import (
     word_count,
 )
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+DATA = Path(__file__).resolve().parent / "fixtures"
 
 
 @pytest.fixture
 def product():
-    return ProductInput.model_validate_json((DATA / "AIGC_LUMA_product.json").read_bytes())
+    return ProductInput.model_validate_json((DATA / "shirt.json").read_bytes())
 
 
 @pytest.fixture
@@ -39,8 +39,8 @@ def meta():
     })
 
 
-def test_official_input_shapes(product):
-    orbit = ProductInput.model_validate_json((DATA / "AIGC_ORBIT_product.json").read_bytes())
+def test_cross_category_input_shapes(product):
+    orbit = ProductInput.model_validate_json((DATA / "bottle.json").read_bytes())
     assert product.content_requests.blog.target_words == (600, 800)
     assert orbit.product.facts["capacity"] == "600 mL"
     assert product.product.facts["fit"] == "relaxed fit"

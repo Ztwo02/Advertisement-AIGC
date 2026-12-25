@@ -8,7 +8,7 @@ def write_artifacts(output: Path, artifacts: dict[str, str]) -> None:
     if output.exists():
         raise FileExistsError(f"Output directory already exists: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent, prefix=".trendee-") as temporary:
+    with TemporaryDirectory(dir=output.parent, prefix=".catalog-") as temporary:
         bundle = Path(temporary) / "bundle"
         bundle.mkdir()
         for name, value in artifacts.items():

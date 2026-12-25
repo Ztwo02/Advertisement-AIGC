@@ -70,14 +70,12 @@ class SuggestedPaths(BaseModel):
 
 
 class ProductInput(BaseModel):
-    dataset_id: NonEmpty | None = None
     brand: Brand
     product: Product
     target_audience: NonEmpty
     content_requests: ContentRequests
     suggested_paths: SuggestedPaths
     unsupported_claims: list[NonEmpty] = Field(default_factory=list)
-    test_scenarios: dict[str, NonEmpty] = Field(default_factory=dict)
 
 
 class Record(BaseModel):

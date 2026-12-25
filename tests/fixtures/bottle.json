@@ -1,8 +1,7 @@
 {
-  "dataset_id": "B_ORBIT_Water_Bottle",
   "brand": {
     "name": "ORBIT",
-    "description": "Fictional everyday carry brand for assessment only"
+    "description": "Drinkware"
   },
   "product": {
     "id": "ORB-201",
@@ -60,8 +59,5 @@
     "lifetime warranty",
     "stock availability",
     "verified reviews"
-  ],
-  "test_scenarios": {
-    "normal": "Swap this JSON in place of the LUMA JSON and run the same system. Content structure and buying factors should adapt to drinkware, without writing product-specific code."
-  }
+  ]
 }

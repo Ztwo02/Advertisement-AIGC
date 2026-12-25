@@ -15,6 +15,7 @@ import openai
 from dotenv import load_dotenv
 from pydantic import BaseModel, ValidationError
 
+from .bailian import BailianError, endpoint
 from .prompts import BOUNDARY, STAGE_PROMPTS, PromptData, Stage
 
 Response = TypeVar("Response", bound=BaseModel)
@@ -22,7 +23,7 @@ RetryNotice = Callable[[str, int, str], None]
 
 
 class LLMError(RuntimeError):
-    """A provider/configuration error suitable for the CLI and SSE stream."""
+    """A provider or configuration error suitable for the CLI."""
 
 
 @dataclass
@@ -51,37 +52,33 @@ class ProviderSettings:
 
 
 def provider_settings() -> ProviderSettings:
-    load_dotenv(Path(".env"), override=False)
-    model = os.getenv("MODEL_NAME", "").strip()
-    if os.getenv("OPENAI_PROVIDER", "").strip().casefold() == "dashscope":
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    if os.getenv("OPENAI_PROVIDER", "").strip().casefold() != "openai":
+        try:
+            base = endpoint()
+        except BailianError as error:
+            raise LLMError(str(error)) from None
         return ProviderSettings(
             name="dashscope",
             api_key=os.getenv("DASHSCOPE_API_KEY", "").strip(),
-            model=model or "qwen-plus",
-            base_url=os.getenv("DASHSCOPE_BASE_URL", "").strip()
-            or "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model=os.getenv("DASHSCOPE_TEXT_MODEL", "").strip() or "qwen-plus",
+            base_url=f"{base}/compatible-mode/v1",
         )
     return ProviderSettings(
         name="openai-compatible",
         api_key=os.getenv("OPENAI_API_KEY", "").strip(),
-        model=model,
+        model=os.getenv("MODEL_NAME", "").strip(),
         base_url=os.getenv("OPENAI_BASE_URL", "").strip() or None,
     )
-
-
-def live_configured() -> bool:
-    settings = provider_settings()
-    return bool(settings.api_key and settings.model)
 
 
 class OpenAIClient:
     def __init__(self):
         settings = provider_settings()
         if not settings.api_key or not settings.model:
-            raise LLMError(
-                "Set OPENAI_API_KEY and MODEL_NAME, or select OPENAI_PROVIDER=dashscope "
-                "with DASHSCOPE_API_KEY. Use --mock for an offline run."
-            )
+            if settings.name == "dashscope":
+                raise LLMError("请设置百炼 API 密钥环境变量 DASHSCOPE_API_KEY。")
+            raise LLMError("请设置 OPENAI_API_KEY 和 MODEL_NAME。")
         try:
             timeout = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "90"))
             if not math.isfinite(timeout) or timeout <= 0:
@@ -94,6 +91,7 @@ class OpenAIClient:
             api_key=settings.api_key,
             base_url=settings.base_url,
             max_retries=0,
+            http_client=openai.DefaultHttpxClient(trust_env=False, follow_redirects=False),
             timeout=timeout,
         )
         self.usage = Usage()
