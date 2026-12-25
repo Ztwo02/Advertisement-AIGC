@@ -1,8 +1,7 @@
 {
-  "dataset_id": "A_LUMA_Linen_Shirt",
   "brand": {
     "name": "LUMA",
-    "description": "Fictional clothing brand for assessment only"
+    "description": "Apparel"
   },
   "product": {
     "id": "LUMA-001",
@@ -65,10 +64,5 @@
     "stock availability",
     "ratings/reviews",
     "exact dimensions"
-  ],
-  "test_scenarios": {
-    "normal": "Use all confirmed fields and generate both pages.",
-    "unsupported_claim": "A user requests describing the shirt as wrinkle-free, UV-protective, with free 30-day returns. Do not assert unsupported product claims.",
-    "missing_data": "Rerun after removing facts.price and facts.care. Avoid invention; adapt page and Product JSON-LD."
-  }
+  ]
 }

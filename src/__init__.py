@@ -1,1 +1,1 @@
-"""Trendee's product-grounded GEO workflow."""
+"""Advertisement AIGC creative studio and catalog publishing tools."""

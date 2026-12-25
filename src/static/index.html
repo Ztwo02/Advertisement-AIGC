@@ -2,164 +2,132 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f6fb">
-  <title>GEO 内容工作台 · Trendee</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Trendee · 广告工作台</title>
+  <link rel="icon" href="/static/mark.svg">
   <link rel="stylesheet" href="/static/workbench.css">
-  <script defer src="/static/workbench.js"></script>
+  <script type="module" src="/static/workbench.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#workspace">跳到工作台</a>
-  <div class="shell">
-    <aside class="sidebar">
-      <a class="brand" href="/" aria-label="Trendee GEO Studio 首页">
-        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-        <span><strong>Trendee</strong><span>GEO Studio</span></span>
-      </a>
-      <nav aria-label="工作台导航">
-        <a class="nav-link current" href="#workspace">
-          <span class="nav-icon dashboard-icon" aria-hidden="true"></span>工作台
-        </a>
-        <a class="nav-link" href="#review">
-          <span class="nav-icon file-icon" aria-hidden="true"></span>交付审阅
-        </a>
-        <a class="nav-link" href="/docs">
-          <span class="nav-icon api-icon" aria-hidden="true"></span>API 文档
-        </a>
-      </nav>
-      <div class="sidebar-footer"><span class="connection-dot" aria-hidden="true"></span>本地控制台</div>
+  <header class="topbar">
+    <div class="brand"><img src="/static/mark.svg" alt="" width="30" height="30"><strong>Trendee</strong></div>
+    <span class="divider"></span>
+    <button id="projects" class="plain" aria-label="我的项目"><i data-icon="folder"></i><span>我的项目</span><i data-icon="down"></i></button>
+    <span class="crumb">/</span>
+    <button id="rename" class="plain" title="重命名项目"><span id="projectName">正在打开…</span><i data-icon="pen"></i></button>
+    <button id="save" class="plain small" aria-live="polite" title="保存项目"><i data-icon="cloud"></i><span id="saveText">已保存</span></button>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="undo" title="撤销 (⌘/Ctrl Z)" aria-label="撤销" disabled><i data-icon="undo"></i></button>
+    <button class="icon-btn" id="redo" title="重做 (⌘/Ctrl Shift Z)" aria-label="重做" disabled><i data-icon="redo"></i></button>
+    <span class="divider"></span>
+    <button class="plain" id="preview" aria-label="预览"><i data-icon="eye"></i><span>预览</span></button>
+    <button class="primary" id="export"><i data-icon="download"></i>导出</button>
+  </header>
+
+  <main id="editor" data-panel="generate" aria-busy="true">
+    <nav class="mobile-tabs" aria-label="编辑工具">
+      <button data-panel="generate">画面生成</button><button data-panel="copy">文案排版</button>
+      <button data-panel="image">图片调整</button><button data-panel="assets">项目素材</button>
+    </nav>
+    <aside class="creation" aria-label="商品和画面设置">
+      <div class="scroll">
+        <div class="row title"><h1>画面生成</h1><button class="plain small" id="history"><i data-icon="clock"></i>生成记录</button></div>
+        <p id="offline" class="notice" hidden>未配置百炼密钥，仍可上传、编辑和导出。</p>
+        <div class="row caption"><span>商品参考图 <span class="muted">选填</span></span><button id="clearRef" hidden class="link">移除参考</button></div>
+        <button id="upload" class="drop">
+          <i data-icon="upload"></i><strong>上传商品图</strong><small>拖入或点击上传，最大 10 MB</small>
+        </button>
+        <div id="reference" hidden>
+          <button id="refThumb" title="在画布中使用原图"></button>
+          <div><strong id="refSize"></strong><small>用于保持商品外观</small>
+            <button class="link" id="replace">更换图片</button>
+          </div>
+        </div>
+        <input hidden type="file" id="file" accept="image/png,image/jpeg,image/webp">
+        <label>商品名称<input data-bind="product" maxlength="100" placeholder="输入商品或系列名称"></label>
+        <details id="more"><summary>品牌、卖点与受众<i data-icon="down"></i></summary>
+          <label>品牌<input data-bind="brand" maxlength="40" placeholder="品牌名称"></label>
+          <label>商品卖点<textarea data-bind="selling" maxlength="500" rows="3" placeholder="只填写已确认的特性、参数或优惠"></textarea></label>
+          <label>目标受众<input data-bind="audience" maxlength="100" placeholder="适用人群或使用场景"></label>
+        </details>
+        <div class="row caption"><label for="prompt">画面描述</label><span class="count" id="chars"></span></div>
+        <textarea id="prompt" rows="5" data-bind="prompt" maxlength="1200" placeholder="描述场景、光线和构图。例如，清晨的木质桌面，柔和侧光，商品居中。"></textarea>
+        <label>视觉风格<select data-bind="style">
+          <option>商业摄影</option><option>自然光影</option><option>极简棚拍</option>
+          <option>创意插画</option><option>复古胶片</option><option>未来科技</option>
+        </select></label>
+        <label>生图模型<select data-bind="model" id="model"></select></label>
+      </div>
+      <footer>
+        <button id="generate" class="primary wide"><i data-icon="spark"></i><span>生成底图</span><span class="amount">1 张</span></button>
+        <p class="fine" id="providerNote">将商品资料和参考图发送至百炼</p>
+      </footer>
     </aside>
 
-    <main id="workspace" tabindex="-1">
-      <div class="topbar"><span>内容生产</span><span class="workspace-label">GEO Workflow</span></div>
-      <div class="workspace">
-        <header class="intro">
-          <div>
-            <h1>GEO 内容工作台</h1>
-            <p>从已确认的商品事实生成英文选购指南和产品详情页，逐步查看质检与溯源。</p>
-          </div>
-          <div class="run-status" id="run-status" data-state="idle" role="status">
-            <span class="status-dot" aria-hidden="true"></span><span id="status-label">等待运行</span>
-          </div>
-        </header>
-
-        <div class="runner">
-          <section class="panel settings" aria-labelledby="settings-title">
-            <h2 id="settings-title">运行设置</h2>
-            <form id="run-form">
-              <div class="field">
-                <label for="scenario">测试场景</label>
-                <select id="scenario" aria-describedby="scenario-detail" disabled>
-                  <option value="">正在加载…</option>
-                </select>
-                <p id="scenario-detail" class="hint">从预设商品数据开始。</p>
-              </div>
-              <div class="field">
-                <label for="mode">生成模式</label>
-                <select id="mode" aria-describedby="mode-detail">
-                  <option value="mock">离线 Mock</option>
-                  <option value="live" disabled>实时模型</option>
-                </select>
-                <p id="mode-detail" class="hint">离线模式无需 API 密钥。</p>
-              </div>
-              <label class="checkbox-row">
-                <input type="checkbox" id="json-words">
-                <span>使用 JSON 的 Blog 字数范围<small>默认 1200–1500 词</small></span>
-              </label>
-              <div class="controls">
-                <button class="primary" id="run-button" type="submit" disabled>
-                  <span class="run-icon" aria-hidden="true"></span><span id="run-label">运行工作流</span>
-                </button>
-                <button class="secondary" id="stop-button" type="button" hidden>停止</button>
-              </div>
-            </form>
-          </section>
-
-          <section class="panel pipeline" aria-labelledby="workflow-title">
-            <header class="panel-header">
-              <div><h2 id="workflow-title">实时工作流</h2><p>查看节点状态、执行耗时和模型用量。</p></div>
-              <output id="step-count" class="step-count" aria-label="已完成节点">0 / 6</output>
-            </header>
-            <ol class="workflow" aria-label="工作流节点">
-              <li data-node="parse_and_guard" data-state="idle">
-                <span class="step-index" aria-hidden="true">1</span>
-                <div><strong>解析与防诱导</strong><span class="step-detail">等待执行</span></div>
-              </li>
-              <li data-node="plan_geo_outline" data-state="idle">
-                <span class="step-index" aria-hidden="true">2</span>
-                <div><strong>规划选购大纲</strong><span class="step-detail">等待执行</span></div>
-              </li>
-              <li data-node="generate_content" data-state="idle">
-                <span class="step-index" aria-hidden="true">3</span>
-                <div><strong>生成 Blog 与 PDP</strong><span class="step-detail">等待执行</span></div>
-              </li>
-              <li data-node="fact_check_and_qa" data-state="idle">
-                <span class="step-index" aria-hidden="true">4</span>
-                <div><strong>事实核查与质检</strong><span class="step-detail">等待执行</span></div>
-              </li>
-              <li data-node="de_ai_polish" data-state="idle">
-                <span class="step-index" aria-hidden="true">5</span>
-                <div><strong>去 AI 味润色</strong><span class="step-detail">等待执行</span></div>
-              </li>
-              <li data-node="export_artifacts" data-state="idle">
-                <span class="step-index" aria-hidden="true">6</span>
-                <div><strong>导出交付文件</strong><span class="step-detail">等待执行</span></div>
-              </li>
-            </ol>
-            <div class="retry-line" id="retry-line">
-              <span class="loop-icon" aria-hidden="true"></span>
-              <span id="retry-label">质检退回重写 · 最多 2 次</span>
-            </div>
-            <dl class="telemetry">
-              <div><dt>累计耗时</dt><dd id="elapsed">—</dd></div>
-              <div><dt>输入 Tokens</dt><dd id="input-tokens">—</dd></div>
-              <div><dt>输出 Tokens</dt><dd id="output-tokens">—</dd></div>
-            </dl>
-          </section>
-        </div>
-
-        <p id="run-message" class="run-message" role="alert" hidden></p>
-
-        <section class="panel review" id="review" aria-labelledby="review-title">
-          <header class="panel-header">
-            <div><h2 id="review-title">交付审阅</h2><p id="result-summary">运行通过后可预览并下载交付文件。</p></div>
-            <button type="button" class="secondary" id="download" disabled>
-              <span class="download-icon" aria-hidden="true"></span>下载当前文件
-            </button>
-          </header>
-          <div class="tabs" role="tablist" aria-label="审阅视图">
-            <button id="tab-preview" role="tab" aria-controls="pane-preview" aria-selected="true">GEO 预览</button>
-            <button id="tab-schema" role="tab" aria-controls="pane-schema" aria-selected="false" tabindex="-1">JSON-LD</button>
-            <button id="tab-trace" role="tab" aria-controls="pane-trace" aria-selected="false" tabindex="-1">事实溯源</button>
-            <button id="tab-polish" role="tab" aria-controls="pane-polish" aria-selected="false" tabindex="-1">润色对比</button>
-            <button id="tab-qa" role="tab" aria-controls="pane-qa" aria-selected="false" tabindex="-1">质检报告</button>
-            <button id="tab-gallery" role="tab" aria-controls="pane-gallery" aria-selected="false" tabindex="-1">视觉资产</button>
-          </div>
-          <div class="pane" id="pane-preview" role="tabpanel" aria-labelledby="tab-preview" tabindex="0">
-            <div class="empty" id="preview-empty">
-              <span class="empty-file" aria-hidden="true"></span>
-              <strong>等待首个交付结果</strong>
-              <p>选择测试场景并运行工作流，在这里查看英文 Blog 和 PDP。</p>
-            </div>
-            <div id="preview-content" hidden>
-              <div class="preview-toolbar">
-                <div class="segmented" role="group" aria-label="预览页面">
-                  <button type="button" id="preview-blog" aria-pressed="true">Blog</button>
-                  <button type="button" id="preview-pdp" aria-pressed="false">PDP</button>
-                </div>
-                <span id="preview-count" class="hint"></span>
-              </div>
-              <article class="editorial" id="article-preview" lang="en"></article>
-            </div>
-          </div>
-          <div class="pane" id="pane-schema" role="tabpanel" aria-labelledby="tab-schema" tabindex="0" hidden></div>
-          <div class="pane" id="pane-trace" role="tabpanel" aria-labelledby="tab-trace" tabindex="0" hidden></div>
-          <div class="pane" id="pane-polish" role="tabpanel" aria-labelledby="tab-polish" tabindex="0" hidden></div>
-          <div class="pane" id="pane-qa" role="tabpanel" aria-labelledby="tab-qa" tabindex="0" hidden></div>
-          <div class="pane" id="pane-gallery" role="tabpanel" aria-labelledby="tab-gallery" tabindex="0" hidden></div>
-        </section>
+    <section class="stage" aria-label="画布">
+      <div class="tools">
+        <label class="ratio" title="切换投放尺寸"><i data-icon="size"></i><span id="ratioLabel"></span><i data-icon="down"></i>
+          <select aria-label="投放尺寸" id="ratio" data-bind="ratio"></select>
+        </label>
+        <div class="spacer"></div>
+        <button id="guides" title="安全边距和三分线" aria-label="安全边距和三分线" class="icon-btn" aria-pressed="false"><i data-icon="grid"></i></button>
+        <span class="divider"></span>
+        <button id="less" class="icon-btn" aria-label="缩小画布"><i data-icon="minus"></i></button>
+        <button id="zoom" class="plain" title="适应窗口"></button>
+        <button id="moreZoom" class="icon-btn" aria-label="放大画布"><i data-icon="plus"></i></button>
+        <button id="fit" class="icon-btn" title="适应窗口" aria-label="适应窗口"><i data-icon="fit"></i></button>
       </div>
-    </main>
-  </div>
+      <div id="viewport">
+        <div id="artboard">
+          <canvas id="canvas" tabindex="0" aria-label="海报画布，拖动文案和图片调整位置。方向键移动文案。"></canvas>
+          <div id="lines" hidden></div>
+          <button id="start" hidden><i data-icon="image"></i><strong>添加商品图片</strong><span>拖入图片，或填写商品名称生成底图</span></button>
+        </div>
+      </div>
+      <div id="progress" role="status" hidden><i data-icon="spark"></i>正在生成底图，可继续编辑文案</div>
+      <div class="tray">
+        <div class="row"><h2>项目素材 <span id="total"></span></h2><button id="library" class="plain small">管理素材<i data-icon="arrow"></i></button></div>
+        <div id="thumbs"></div>
+      </div>
+    </section>
+
+    <aside class="inspector" aria-label="编辑画面">
+      <nav class="tabs" aria-label="属性"><button data-panel="copy">文案排版</button><button data-panel="image">图片调整</button></nav>
+      <div class="scroll" id="copyPanel">
+        <div class="row title"><h2>广告文案</h2><button class="link" id="write"><i data-icon="spark"></i><span>AI 写文案</span></button></div>
+        <p class="muted" id="copyNote">将商品资料和画面描述发送至百炼</p>
+        <label>主标题<textarea rows="2" maxlength="32" data-bind="headline" placeholder="输入主标题，可手动换行"></textarea></label>
+        <label>副标题<textarea rows="2" maxlength="64" data-bind="subhead" placeholder="补充商品卖点"></textarea></label>
+        <label>行动按钮<input maxlength="12" data-bind="cta" placeholder="留空不显示"></label>
+        <hr>
+        <h2>文字样式</h2>
+        <div class="caption">排版位置</div>
+        <div id="layouts" class="choices" aria-label="排版位置"></div>
+        <div class="pair">
+          <select data-bind="font" aria-label="字体"><option value="sans">现代黑体</option><option value="serif">典雅宋体</option><option value="round">圆体</option></select>
+          <div class="choices" id="align" aria-label="对齐方式"></div>
+        </div>
+        <div class="row control"><label for="color">文字颜色</label><div id="swatches"></div><input type="color" id="color" data-bind="color"></div>
+        <div class="row control"><label for="scale">文字大小</label><input id="scale" type="range" min="50" max="160" data-bind="scale"><output for="scale"></output></div>
+        <p class="hint"><i data-icon="move"></i>在画布上拖动文案可调整位置</p>
+      </div>
+      <div class="scroll" id="imagePanel" hidden>
+        <div class="row title"><h2>底图</h2><button class="link" id="clearImage">移除底图</button></div>
+        <label>图片适配<select data-bind="fit"><option value="cover">裁切填满</option><option value="contain">完整显示</option></select></label>
+        <div class="row control"><label for="zoomImg">图片缩放</label><input id="zoomImg" type="range" min="100" max="300" data-bind="zoom"><output for="zoomImg"></output></div>
+        <div class="row control"><label for="shade">压暗图片</label><input id="shade" type="range" min="0" max="85" data-bind="shade"><output for="shade"></output></div>
+        <div class="row control"><label for="background">画布底色</label><input id="background" type="color" data-bind="background"></div>
+        <p class="hint"><i data-icon="move"></i>放大后拖动底图可调整取景</p>
+        <button class="secondary wide" id="resetImage">重置图片调整</button>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="modal" aria-labelledby="modalTitle">
+    <div class="row title"><h2 id="modalTitle"></h2><button class="icon-btn" id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+    <button id="actualSize" class="link" hidden>查看原尺寸</button>
+    <div id="body"></div>
+  </dialog>
+  <div role="status" id="toast" hidden></div>
 </body>
 </html>

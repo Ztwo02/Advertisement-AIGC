@@ -274,17 +274,16 @@ def has_trace_quote(texts: dict[str, tuple[str, ...]], entry: TraceEntry | Unsup
 
 
 def audit_issues(
-    content: Content, audit: Audit, confirmed_facts: dict[str, JsonValue]
+    content: Content, audit: Audit, confirmed_facts: dict[str, JsonValue],
+    *, required_paths: set[str] | None = None,
 ) -> list[Issue]:
     texts = trace_texts(content)
     issues = [
         Issue(code="ungrounded_claim", location=item.page, detail=f"{item.claim} — {item.reason}")
         for item in audit.unsupported
     ]
-    claims: set[str] = set()
     paths: set[str] = set()
     for entry in audit.evidence:
-        quote = _clean(entry.claim)
         if entry.json_path not in confirmed_facts or not same_json(
             entry.exact_value, confirmed_facts[entry.json_path]
         ):
@@ -292,12 +291,14 @@ def audit_issues(
         elif not has_trace_quote(texts, entry):
             issues.append(Issue(code="fact_quote", location=entry.page, detail=entry.claim))
         elif entry.page in {"blog", "pdp"}:
-            claims.add(quote.casefold())
             paths.add(entry.json_path)
 
-    if len(claims) < 5 or len(paths) < 5:
+    # Every published specification needs a source, even in catalogs with few facts.
+    required = required_paths if required_paths is not None else set(confirmed_facts)
+    missing = required - paths
+    if missing:
         issues.append(Issue(
             code="fact_count", location="audit",
-            detail=f"Found {len(claims)} distinct claims across {len(paths)} facts. Include at least five of each.",
+            detail=f"Missing evidence for {len(missing)} catalog values. Preserve all listed specifications.",
         ))
     return issues

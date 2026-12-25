@@ -1,4 +1,4 @@
-"""Six LangGraph nodes shared by the CLI and Web console."""
+"""Generate, verify and export catalog content."""
 
 import json
 import re
@@ -13,7 +13,6 @@ from pydantic import JsonValue
 
 from .catalog_copy import catalog_trace, render_product_page
 from .llm_client import LanguageModel, OpenAIClient, Response
-from .mock_llm import MockClient
 from .prompts import (
     BlogAdditions,
     BlogExpansion,
@@ -55,8 +54,8 @@ from .validators import (
 )
 
 NODES = (
-    "parse_and_guard", "plan_geo_outline", "generate_content",
-    "fact_check_and_qa", "de_ai_polish", "export_artifacts",
+    "parse_catalog", "plan_geo_outline", "generate_content",
+    "fact_check_and_qa", "copyedit", "export_artifacts",
 )
 MAX_REWRITES = 2
 
@@ -84,10 +83,8 @@ class Checkpoint(Record):
 
 class QAReport(Record):
     passed: bool
-    mode: Literal["mock", "live"]
     attempts: int
     missing_fields: list[str]
-    untrusted_request_ignored: bool
     grounded_claims: int
     checkpoints: list[Checkpoint]
 
@@ -102,12 +99,9 @@ class RunResult(Record):
 
 class WorkflowState(TypedDict, total=False):
     raw: JsonValue
-    user_extra_request: str | None
     use_json_word_count: bool
-    mode: Literal["mock", "live"]
     product: ProductInput
     source: SourceContext
-    untrusted_request_ignored: bool
     outline: Outline
     draft: Content
     draft_audit: Audit | None
@@ -135,9 +129,8 @@ def _report(state: WorkflowState) -> QAReport:
         for item in audit.evidence if item.page in {"blog", "pdp"}
     } if state["qa_passed"] and audit is not None else set()
     return QAReport(
-        passed=state["qa_passed"], mode=state["mode"], attempts=state["attempts"],
+        passed=state["qa_passed"], attempts=state["attempts"],
         missing_fields=state["source"].missing_fields,
-        untrusted_request_ignored=state["untrusted_request_ignored"],
         grounded_claims=len(claims), checkpoints=state["checkpoints"],
     )
 
@@ -367,16 +360,13 @@ def _apply_copyedits(draft: Content, changes: CopyEdits) -> Polished:
 def run_workflow(
     raw: JsonValue,
     *,
-    mock: bool = False,
-    user_extra_request: str | None = None,
     use_json_word_count: bool = False,
     on_event: Callable[[NodeEvent], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
     provider: LanguageModel | None = None,
 ) -> RunResult:
     """Run a fresh graph. Only a fully verified run returns publishable artifacts."""
-    owned_client = OpenAIClient() if provider is None and not mock else None
-    client = provider or owned_client or MockClient()
+    client = provider if provider is not None else OpenAIClient()
 
     def emit(status: Literal["started", "completed", "retry", "failed"], **info) -> None:
         if on_event:
@@ -398,10 +388,8 @@ def run_workflow(
                  reason=reason, detail=f"{detail} (retry {retry})")
 
         ensure_active()
-        source = state["source"]
-        if not mock:
-            # Keep the blacklist out of authoring context to avoid drawing those terms into the copy.
-            source = source.model_copy(update={"unsupported_claims": []})
+        # Keep prohibited claims out of authoring context so they do not prime the model.
+        source = state["source"].model_copy(update={"unsupported_claims": []})
         response = client.complete(
             stage, PromptData(
                 source=source, outline=state.get("outline"),
@@ -412,7 +400,7 @@ def run_workflow(
         ensure_active()
         return response
 
-    def parse_and_guard(state: WorkflowState) -> WorkflowState:
+    def parse_catalog(state: WorkflowState) -> WorkflowState:
         product = ProductInput.model_validate(state["raw"])
         missing = missing_fields(product.product.facts)
         permitted = {key: value for key, value in product.product.facts.items() if key not in missing}
@@ -425,11 +413,9 @@ def run_workflow(
             confirmed_facts=flatten_facts(permitted), missing_fields=missing,
             unsupported_claims=product.unsupported_claims,
         )
-        return {
-            "product": product, "source": source,
-            "untrusted_request_ignored": bool((state.get("user_extra_request") or "").strip()),
-            "user_extra_request": None,
-        }
+        if not source.confirmed_facts:
+            raise ValueError("请在 product.facts 中填写可核实的商品信息。")
+        return {"product": product, "source": source}
 
     def plan_geo_outline(state: WorkflowState) -> WorkflowState:
         return {"outline": ask("plan", "plan_geo_outline", state, Outline)}
@@ -441,55 +427,52 @@ def run_workflow(
         if previous:
             for item in previous[-1].checks.issues:
                 detail = item.detail
-                if not mock and item.code in {"unsupported_claim", "ungrounded_claim", "missing_fact"}:
+                if item.code in {"unsupported_claim", "ungrounded_claim", "missing_fact"}:
                     detail = "Remove discussion of every product attribute absent from the supplied catalog."
                 line = f"{item.location}: {detail}"
                 if line not in feedback:
                     feedback.append(line)
-        if mock:
-            draft = ask("draft", "generate_content", state, Content, attempt=next_attempt, feedback=feedback)
-        else:
-            source = state["source"]
-            authored = ask("draft", "generate_content", state, LiveDraft, attempt=next_attempt, feedback=feedback)
-            blacklist = source.unsupported_claims
-            lower, upper = source.blog_words
-            blog = _format_blog(_clean_buying_guide(authored.blog, source), source.product_path)
-            blog = _trim_blog(blog, lower, upper)
-            introduction = " ".join(visible_text(authored.pdp_intro).split())
-            if scan_claims(introduction, blacklist) or not 23 <= word_count(introduction) <= 45:
-                introduction = (
-                    "Start with the catalog details and the way you expect to use the product. "
-                    "Compare the attributes that matter for your routine before deciding which option to buy."
-                )
-            blog_meta = authored.blog_meta
-            if scan_claims(f"{blog_meta.title}\n{blog_meta.description}", blacklist):
-                blog_meta = PageMeta(title=source.blog_topic, description=(
-                    "Compare practical buying criteria and use a checklist to review confirmed catalog details."
-                ))
-            draft = Content(
-                blog=blog, pdp=render_product_page(source, introduction),
-                meta=Metadata(blog=blog_meta, pdp=PageMeta(
-                    title=f"{source.name} | {source.brand}",
-                    description="Review confirmed catalog details, suggested uses and answers to buying questions.",
-                )),
+        source = state["source"]
+        authored = ask("draft", "generate_content", state, LiveDraft, attempt=next_attempt, feedback=feedback)
+        blacklist = source.unsupported_claims
+        lower, upper = source.blog_words
+        blog = _format_blog(_clean_buying_guide(authored.blog, source), source.product_path)
+        blog = _trim_blog(blog, lower, upper)
+        introduction = " ".join(visible_text(authored.pdp_intro).split())
+        if scan_claims(introduction, blacklist) or not 23 <= word_count(introduction) <= 45:
+            introduction = (
+                "Start with the catalog details and the way you expect to use the product. "
+                "Compare the attributes that matter for your routine before deciding which option to buy."
             )
-            words = word_count(visible_text(blog))
-            headings = _blog_headings(blog)
-            headings_with_end = zip(headings, [entry[1] for entry in headings[1:]] + [len(blog.splitlines())])
-            eligible = {
-                heading: end for (heading, _, _, _), end in headings_with_end
-                if not any(term in heading.casefold() for term in ("faq", "questions", "checklist", "example"))
-            }
-            if words < lower and eligible:
-                extra = min(upper - words - 20, int((lower - words) * 1.25) + 100)
-                passages = ask(
-                    "expand_blog", "generate_content", state, BlogAdditions, content=draft,
-                    attempt=next_attempt, expansion=BlogExpansion(
-                        headings=list(eligible), additional_words=max(1, extra),
-                    ),
-                )
-                blog = _apply_blog_additions(blog, passages, eligible, upper, blacklist)
-            draft = draft.model_copy(update={"blog": blog.strip()})
+        blog_meta = authored.blog_meta
+        if scan_claims(f"{blog_meta.title}\n{blog_meta.description}", blacklist):
+            blog_meta = PageMeta(title=source.blog_topic, description=(
+                "Compare practical buying criteria and use a checklist to review confirmed catalog details."
+            ))
+        draft = Content(
+            blog=blog, pdp=render_product_page(source, introduction),
+            meta=Metadata(blog=blog_meta, pdp=PageMeta(
+                title=f"{source.name} | {source.brand}",
+                description="Review confirmed catalog details, suggested uses and answers to buying questions.",
+            )),
+        )
+        words = word_count(visible_text(blog))
+        headings = _blog_headings(blog)
+        headings_with_end = zip(headings, [entry[1] for entry in headings[1:]] + [len(blog.splitlines())])
+        eligible = {
+            heading: end for (heading, _, _, _), end in headings_with_end
+            if not any(term in heading.casefold() for term in ("faq", "questions", "checklist", "example"))
+        }
+        if words < lower and eligible:
+            extra = min(upper - words - 20, int((lower - words) * 1.25) + 100)
+            passages = ask(
+                "expand_blog", "generate_content", state, BlogAdditions, content=draft,
+                attempt=next_attempt, expansion=BlogExpansion(
+                    headings=list(eligible), additional_words=max(1, extra),
+                ),
+            )
+            blog = _apply_blog_additions(blog, passages, eligible, upper, blacklist)
+        draft = draft.model_copy(update={"blog": blog.strip()})
         return {"draft": draft, "draft_audit": None, "final_audit": None, "attempts": next_attempt}
 
     def verify(
@@ -507,16 +490,15 @@ def run_workflow(
             facts = state["source"].confirmed_facts
             draft_audit = state["draft_audit"] if polish is not None else None
             texts = trace_texts(content)
-            fixed = [
-                item for item in catalog_trace(state["source"]) if has_trace_quote(texts, item)
-            ] if not mock else []
+            specifications = catalog_trace(state["source"])
+            required_paths = {item.json_path for item in specifications}
+            fixed = [item for item in specifications if has_trace_quote(texts, item)]
             feedback = []
-            for verification in range(1 if mock else 2):
+            for verification in range(2):
                 audit = ask("audit", node, state, Audit, content=content, feedback=feedback, fixed_evidence=fixed)
-                if not mock:
-                    # A verifier may propose text that the page never made. Only evaluate actual quotations.
-                    audit.evidence = [item for item in audit.evidence if has_trace_quote(texts, item)]
-                    audit.unsupported = [item for item in audit.unsupported if has_trace_quote(texts, item)]
+                # A verifier may propose text that the page never made. Only evaluate actual quotations.
+                audit.evidence = [item for item in audit.evidence if has_trace_quote(texts, item)]
+                audit.unsupported = [item for item in audit.unsupported if has_trace_quote(texts, item)]
                 audit.evidence = [
                     *fixed,
                     *(item for item in audit.evidence if item not in fixed),
@@ -527,10 +509,10 @@ def run_workflow(
                         item for item in draft_audit.evidence if has_trace_quote(texts, item)
                         and (item.page, item.claim, item.json_path) not in existing
                     )
-                issues = audit_issues(content, audit, facts)
+                issues = audit_issues(content, audit, facts, required_paths=required_paths)
                 if not issues or any(item.code == "ungrounded_claim" for item in issues):
                     break
-                if verification == 0 and not mock:
+                if verification == 0:
                     feedback = [
                         "Repair the previous evidence table using exact contiguous quotes and original JSON types.",
                         *(f"{item.location}: {item.detail}" for item in issues),
@@ -560,19 +542,16 @@ def run_workflow(
             "checkpoints": [*state["checkpoints"], check],
         }
 
-    def de_ai_polish(state: WorkflowState) -> WorkflowState:
-        if mock:
-            polish = ask("polish", "de_ai_polish", state, Polished, content=state["draft"])
-        else:
-            draft = state["draft"]
-            priorities = [
-                f"Replace this {page} paragraph and remove its stock phrasing: {part}"
-                for page in ("blog", "pdp") for part in getattr(draft, page).split("\n\n")
-                if scan_ai_phrases(visible_text(part))
-            ]
-            changes = ask("copyedit", "de_ai_polish", state, CopyEdits, content=draft, feedback=priorities)
-            polish = _apply_copyedits(state["draft"], changes)
-        check, audit = verify(state, polish.content, "de_ai_polish", polish)
+    def copyedit(state: WorkflowState) -> WorkflowState:
+        draft = state["draft"]
+        priorities = [
+            f"Replace this {page} paragraph and remove its stock phrasing: {part}"
+            for page in ("blog", "pdp") for part in getattr(draft, page).split("\n\n")
+            if scan_ai_phrases(visible_text(part))
+        ]
+        changes = ask("copyedit", "copyedit", state, CopyEdits, content=draft, feedback=priorities)
+        polish = _apply_copyedits(state["draft"], changes)
+        check, audit = verify(state, polish.content, "copyedit", polish)
         return {
             "final": polish.content, "comparisons": polish.comparisons, "final_audit": audit,
             "qa_passed": check.passed, "checkpoints": [*state["checkpoints"], check],
@@ -583,10 +562,6 @@ def run_workflow(
         report = _report(state)
         audit = state["final_audit"]
         assert audit is not None
-        comparison = ["# Editorial comparison"]
-        for item in state["comparisons"]:
-            comparison.append(f"## {item.page.upper()}\n\n### Before\n\n{item.before}"
-                              f"\n\n### After\n\n{item.after}\n\n### Reason\n\n{item.reason}")
         return {"artifacts": {
             "blog.md": content.blog + "\n",
             "pdp.md": content.pdp + "\n",
@@ -596,7 +571,6 @@ def run_workflow(
             }),
             "fact_trace.json": _json(audit.model_dump(mode="json")),
             "qa_report.json": _json(report.model_dump(mode="json")),
-            "de_ai_comparison.md": "\n\n".join(comparison) + "\n",
         }}
 
     def route(state: WorkflowState, source: str) -> Literal["pass", "retry", "stop"]:
@@ -635,7 +609,7 @@ def run_workflow(
 
     graph = StateGraph(WorkflowState)
     for name, node in zip(NODES, (
-        parse_and_guard, plan_geo_outline, generate_content, fact_check_and_qa, de_ai_polish, export_artifacts,
+        parse_catalog, plan_geo_outline, generate_content, fact_check_and_qa, copyedit, export_artifacts,
     )):
         graph.add_node(name, observe(name, node))
     graph.add_edge(START, NODES[0])
@@ -643,18 +617,18 @@ def run_workflow(
         graph.add_edge(source, target)
     graph.add_conditional_edges(
         "fact_check_and_qa", lambda state: route(state, "fact_check_and_qa"),
-        {"pass": "de_ai_polish", "retry": "generate_content", "stop": END},
+        {"pass": "copyedit", "retry": "generate_content", "stop": END},
     )
     graph.add_conditional_edges(
-        "de_ai_polish", lambda state: route(state, "de_ai_polish"),
+        "copyedit", lambda state: route(state, "copyedit"),
         {"pass": "export_artifacts", "retry": "generate_content", "stop": END},
     )
     graph.add_edge("export_artifacts", END)
     try:
         state = graph.compile().invoke({
-            "raw": raw, "mode": "mock" if mock else "live",
+            "raw": raw,
             "use_json_word_count": use_json_word_count,
-            "user_extra_request": user_extra_request, "attempts": 0, "checkpoints": [],
+            "attempts": 0, "checkpoints": [],
         })
         return RunResult(
             qa=_report(state), outline=state["outline"], source=state["source"],
@@ -662,5 +636,5 @@ def run_workflow(
             artifacts=state.get("artifacts", {}),
         )
     finally:
-        if owned_client:
-            owned_client.close()
+        if provider is None:
+            client.close()

@@ -1,35 +1,22 @@
-"""Deterministic offline provider for exercising all six workflow nodes."""
+"""Test-only text provider exercising the production model contracts."""
 
-from .catalog_copy import (
-    fact_groups as _groups,
-)
-from .catalog_copy import (
-    fact_label as _label,
-)
-from .catalog_copy import (
-    fact_lines as _fact_lines,
-)
-from .catalog_copy import (
-    markdown_value as _markdown,
-)
-from .catalog_copy import (
-    render_product_page,
-)
-from .catalog_copy import (
-    suggested_use as _use,
-)
-from .llm_client import Response, RetryNotice, Usage
-from .prompts import (
+from src.catalog_copy import fact_groups as _groups
+from src.catalog_copy import fact_label as _label
+from src.catalog_copy import markdown_value as _markdown
+from src.catalog_copy import suggested_use as _use
+from src.llm_client import Response, RetryNotice, Usage
+from src.prompts import (
     Comparison,
+    CopyEdits,
     Dimension,
+    LiveDraft,
     Outline,
-    Polished,
     PromptData,
     SourceContext,
     Stage,
 )
-from .schemas import Audit, Content, Metadata, PageMeta, TraceEntry
-from .validators import visible_text, word_count
+from src.schemas import Audit, PageMeta
+from src.validators import visible_text, word_count
 
 BLOG_DRAFT = (
     "In today's fast-paced world, it can be tempting to delve into every feature at once. "
@@ -199,53 +186,26 @@ def _blog(source: SourceContext, outline: Outline) -> str:
     return render()
 
 
-def _draft(data: PromptData) -> Content:
-    source = data.source
+def _draft(data: PromptData) -> LiveDraft:
     assert data.outline is not None
-    pdp = render_product_page(source, PDP_DRAFT)
-    return Content(
-        blog=_blog(source, data.outline), pdp=pdp,
-        meta=Metadata(
-            blog=PageMeta(
-                title=source.blog_topic,
-                description="Compare practical buying criteria and use a checklist to review the details.",
-            ),
-            pdp=PageMeta(
-                title=f"{source.name} | {source.brand}",
-                description="See confirmed product details, suggested uses and answers to buying questions.",
-            ),
+    return LiveDraft(
+        blog=_blog(data.source, data.outline),
+        blog_meta=PageMeta(
+            title=data.source.blog_topic,
+            description="Compare practical buying criteria and use a checklist to review the details.",
         ),
+        pdp_intro=PDP_DRAFT,
     )
 
 
-def _audit(data: PromptData) -> Audit:
-    assert data.content is not None
-    evidence = [
-        TraceEntry(page="pdp", claim=line, json_path=path, exact_value=value)
-        for line, entries in _fact_lines(data.source)
-        if line in data.content.pdp
-        for path, value in entries
-    ]
-    return Audit(evidence=evidence, unsupported=[])
+def _copyedit() -> CopyEdits:
+    return CopyEdits(comparisons=[
+        Comparison(page="blog", before=BLOG_DRAFT, after=BLOG_FINAL, reason="Refine introduction."),
+        Comparison(page="pdp", before=PDP_DRAFT, after=PDP_FINAL, reason="Remove stock phrases."),
+    ])
 
 
-def _polish(data: PromptData) -> Polished:
-    assert data.content is not None
-    return Polished(
-        content=data.content.model_copy(update={
-            "blog": data.content.blog.replace(BLOG_DRAFT, BLOG_FINAL, 1),
-            "pdp": data.content.pdp.replace(PDP_DRAFT, PDP_FINAL, 1),
-        }),
-        comparisons=[
-            Comparison(page="blog", before=BLOG_DRAFT, after=BLOG_FINAL,
-                       reason="Replaces a stock opening with a specific first-day comparison."),
-            Comparison(page="pdp", before=PDP_DRAFT, after=PDP_FINAL,
-                       reason="Removes the sales cliché and directs the reader to the catalog facts."),
-        ],
-    )
-
-
-class MockClient:
+class CatalogProvider:
     def __init__(self):
         self.usage = Usage()
 
@@ -255,7 +215,10 @@ class MockClient:
         result = {
             "plan": lambda: _plan(data.source),
             "draft": lambda: _draft(data),
-            "audit": lambda: _audit(data),
-            "polish": lambda: _polish(data),
+            "audit": lambda: Audit(evidence=[], unsupported=[]),
+            "copyedit": _copyedit,
         }[stage]()
         return model.model_validate(result.model_dump())
+
+    def close(self):
+        pass

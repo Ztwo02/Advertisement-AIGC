@@ -1,7 +1,6 @@
 import json
 
 import httpx
-import openai
 import pytest
 
 from src import llm_client
@@ -19,14 +18,13 @@ def context():
 
 
 def setup_client(monkeypatch, transport):
-    factory = openai.OpenAI
     monkeypatch.setenv("OPENAI_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "test-token")
     monkeypatch.setenv("MODEL_NAME", "test-model")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://provider.example/v1")
     monkeypatch.setenv("OPENAI_JSON_MODE", "true")
-    monkeypatch.setattr(llm_client.openai, "OpenAI", lambda **kwargs: factory(
-        **kwargs, http_client=httpx.Client(transport=httpx.MockTransport(transport))
+    monkeypatch.setattr(llm_client.openai, "DefaultHttpxClient", lambda **kwargs: httpx.Client(
+        **kwargs, transport=httpx.MockTransport(transport)
     ))
     return llm_client.OpenAIClient()
 
@@ -92,10 +90,10 @@ def test_dashscope_uses_the_same_openai_sdk_with_its_own_credential(monkeypatch,
 
     setup = setup_client(monkeypatch, transport)
     setup.close()
-    monkeypatch.setenv("OPENAI_PROVIDER", "dashscope")
+    monkeypatch.delenv("OPENAI_PROVIDER")
     monkeypatch.setenv("DASHSCOPE_API_KEY", "dash-test")
-    monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
-    monkeypatch.setenv("MODEL_NAME", "qwen-plus")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "")
+    monkeypatch.delenv("DASHSCOPE_TEXT_MODEL", raising=False)
     client = llm_client.OpenAIClient()
     try:
         assert client.complete("draft", context, PageMeta, lambda *_: None).title == "Title"
@@ -104,3 +102,26 @@ def test_dashscope_uses_the_same_openai_sdk_with_its_own_credential(monkeypatch,
     assert str(requests[0].url) == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
     assert requests[0].headers["Authorization"] == "Bearer dash-test"
     assert json.loads(requests[0].content)["model"] == "qwen-plus"
+
+
+def test_dashscope_text_model_override(monkeypatch):
+    monkeypatch.setenv("OPENAI_PROVIDER", "dashscope")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/api/v1")
+    monkeypatch.setenv("DASHSCOPE_TEXT_MODEL", "qwen-max")
+    assert llm_client.provider_settings().base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    assert llm_client.provider_settings().model == "qwen-max"
+
+
+def test_dashscope_credentials_only_sent_to_valid_endpoints(monkeypatch):
+    monkeypatch.setenv("OPENAI_PROVIDER", "dashscope")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "https://example.org")
+    with pytest.raises(llm_client.LLMError, match="DASHSCOPE_BASE_URL"):
+        llm_client.provider_settings()
+
+
+def test_client_setup_handles_invalid_local_proxy_settings(monkeypatch):
+    monkeypatch.setenv("OPENAI_PROVIDER", "dashscope")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-token")
+    monkeypatch.setenv("NO_PROXY", "::1")
+    llm_client.OpenAIClient().close()
