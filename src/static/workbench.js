@@ -179,7 +179,7 @@ function controls() {
 }
 function sync() {
   $('projectName').textContent = project.name
-  document.title = project.name+' · Trendee'
+  document.title = project.name+' · Advertisement'
   $('undo').disabled = !undo.length
   $('redo').disabled = !redo.length
   for (const field of fields) {

@@ -1,4 +1,4 @@
-# Trendee 广告工作台
+# Advertisement 广告工作台
 
 <!-- impeccable:product-schema 1 -->
 

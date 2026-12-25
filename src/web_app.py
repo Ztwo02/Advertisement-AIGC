@@ -56,7 +56,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app.state.store = Store(data_dir or Path(os.getenv("STUDIO_DATA_DIR") or "workspace"))
         yield
 
-    app = FastAPI(title="Trendee 广告工作台", lifespan=lifespan, redoc_url=None)
+    app = FastAPI(title="Advertisement 广告工作台", lifespan=lifespan, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
     @app.middleware("http")
