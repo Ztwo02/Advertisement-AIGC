@@ -90,6 +90,12 @@ class ProjectEdit(ProjectCopy):
     revision: int = Field(ge=1)
 
 
+class CopyRequest(Record):
+    """Use the saved project. Pass its revision to reject a stale brief before calling the model."""
+
+    revision: int | None = Field(default=None, ge=1)
+
+
 class ImageRequest(Record):
     token: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{16,64}$")]
     revision: int = Field(ge=1)

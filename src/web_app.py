@@ -17,6 +17,7 @@ from .storage import Conflict, Missing, Store
 from .studio import (
     FORMATS,
     MAX_UPLOAD,
+    CopyRequest,
     Design,
     ImageRequest,
     ProjectCopy,
@@ -27,6 +28,7 @@ from .studio import (
 
 STATIC = Path(__file__).with_name("static")
 LOG = logging.getLogger(__name__)
+BINARY_IMAGE = {"schema": {"type": "string", "format": "binary"}}
 
 
 def _generate(store: Store, pid: str, jid: str, state: Design):
@@ -106,6 +108,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/config")
     def config():
+        """List supported models and sizes. Configured indicates key presence only."""
         return {"configured": bailian.configured(), "models": bailian.IMAGE_MODELS, "formats": FORMATS}
 
     @app.get("/api/projects")
@@ -126,6 +129,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.put("/api/projects/{pid}")
     def save(pid: str, body: ProjectEdit):
+        """Replace the full design using the latest revision. Keep fields from GET when editing."""
         assets = {asset["id"] for asset in app.state.store.get(pid)["assets"]}
         if {body.state.image, body.state.reference} - assets - {None}:
             raise Missing("所选图片不在当前项目中。")
@@ -136,8 +140,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def remove(pid: str, revision: int):
         app.state.store.delete(pid, revision)
 
-    @app.post("/api/projects/{pid}/assets", status_code=201)
+    @app.post(
+        "/api/projects/{pid}/assets",
+        status_code=201,
+        openapi_extra={"requestBody": {
+            "required": True,
+            "content": {"application/octet-stream": BINARY_IMAGE},
+        }},
+    )
     async def upload(pid: str, request: Request):
+        """Send one static JPG, PNG or WebP as raw bytes, up to 10 MiB. No multipart wrapper."""
         raw = await request.body()
         try:
             image, meta = await run_in_threadpool(normalize, raw)
@@ -145,8 +157,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(422, str(error)) from None
         return await run_in_threadpool(app.state.store.add_asset, pid, image, "upload", meta)
 
-    @app.get("/api/projects/{pid}/assets/{aid}")
+    @app.get(
+        "/api/projects/{pid}/assets/{aid}",
+        response_class=Response,
+        responses={200: {"content": {"image/png": BINARY_IMAGE}}},
+    )
     def asset(pid: str, aid: str):
+        """Download the normalized PNG without any text added on the canvas."""
         return Response(app.state.store.get_asset(pid, aid), media_type="image/png")
 
     @app.delete("/api/projects/{pid}/assets/{aid}")
@@ -154,13 +171,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return app.state.store.delete_asset(pid, aid, revision)
 
     @app.post("/api/projects/{pid}/copy")
-    def draft(pid: str):
-        state = Design.model_validate(app.state.store.get(pid)["state"])
+    def draft(pid: str, body: CopyRequest):
+        """Request a billable text suggestion for the saved brief. Does not change the project."""
+        project = app.state.store.get(pid)
+        if body.revision is not None and body.revision != project["revision"]:
+            raise Conflict("商品资料已在其他窗口修改，未发起文案请求。请重新打开项目或另存副本。")
+        state = Design.model_validate(project["state"])
         _require_ai(state)
         return bailian.generate_copy(state.brief())
 
     @app.post("/api/projects/{pid}/jobs", status_code=202)
     def start(pid: str, body: ImageRequest, background: BackgroundTasks):
+        """Request one image. Reuse the same token for the same submission to avoid duplicate charges."""
         store = app.state.store
         state = Design.model_validate(store.get(pid)["state"])
         _require_ai(state)

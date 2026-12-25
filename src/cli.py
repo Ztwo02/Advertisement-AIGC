@@ -10,7 +10,6 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from .artifacts import write_artifacts
-from .llm_client import LLMError
 
 if TYPE_CHECKING:
     from .graph import NodeEvent
@@ -25,13 +24,24 @@ def _progress(event: "NodeEvent") -> None:
 
 
 def generate(args: argparse.Namespace) -> int:
-    from .graph import run_workflow
+    # Keep the browser editor independent of the optional catalog stack.
+    try:
+        from .graph import run_workflow
+        from .llm_client import LLMError
+    except ModuleNotFoundError as error:
+        if (error.name or "").partition(".")[0] not in {"langgraph", "openai", "markdown_it"}:
+            raise
+        raise ValueError("商品长文工具需要完整依赖，请执行 python -m pip install -r requirements.txt") from None
 
     output = args.output or Path("output") / uuid4().hex[:12]
     if output.exists():
         raise FileExistsError(f"输出目录已存在，请选择新目录。{output}")
     raw = json.loads(args.input.read_text(encoding="utf-8-sig"))
-    result = run_workflow(raw, use_json_word_count=args.use_json_word_count, on_event=_progress)
+    try:
+        result = run_workflow(raw, use_json_word_count=args.use_json_word_count, on_event=_progress)
+    except LLMError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     if not result.qa.passed:
         print(f"经过 {result.qa.attempts} 次生成，内容仍未通过校验。", file=sys.stderr)
         for issue in result.qa.checkpoints[-1].checks.issues:
@@ -70,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         for issue in error.errors(include_input=False, include_url=False, include_context=False):
             print(f"{'.'.join(map(str, issue['loc']))} · {issue['msg']}", file=sys.stderr)
         return 1
-    except (OSError, ValueError, LLMError) as error:
+    except (OSError, ValueError) as error:
         print(str(error), file=sys.stderr)
         return 1
 

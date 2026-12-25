@@ -1,6 +1,9 @@
 """Offline integration tests exercise the real project store and image importer."""
 
+import subprocess
+import sys
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -47,6 +50,27 @@ def photo():
     return stream.getvalue()
 
 
+def test_studio_starts_without_catalog_packages():
+    # A new interpreter prevents the full test suite's imports from hiding a dependency.
+    code = """
+import sys
+from unittest.mock import patch
+for package in ("langgraph", "openai", "markdown_it"):
+    sys.modules[package] = None
+from src import cli, web_app
+with patch("uvicorn.run") as run:
+    assert cli.main(["serve"]) == 0
+    run.assert_called_once_with("src.web_app:app", host="127.0.0.1", port=8000)
+assert cli.main(["generate", "product.json"]) == 1
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=Path(__file__).resolve().parents[1],
+        capture_output=True, encoding="utf-8", timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "requirements.txt" in result.stderr
+
+
 def test_app_and_public_configuration(client):
     page = client.get("/")
     assert page.status_code == 200
@@ -80,6 +104,35 @@ def test_requests_require_same_origin_and_bounded_input(client):
         error = save(client, path, **fields)
         assert error.status_code == 422 and KEY not in error.text
     assert client.get(path).json()["revision"] == 1
+
+
+def test_openapi_describes_binary_assets_and_saved_copy_brief(client):
+    paths = client.get("/openapi.json").json()["paths"]
+    project = "/api/projects/{pid}"
+    upload = paths[project + "/assets"]["post"]["requestBody"]
+    assert upload["content"]["application/octet-stream"]["schema"]["format"] == "binary"
+    download = paths[project + "/assets/{aid}"]["get"]["responses"]["200"]
+    assert set(download["content"]) == {"image/png"}
+    copy = paths[project + "/copy"]["post"]["requestBody"]
+    assert copy["required"] and "application/json" in copy["content"]
+
+    path = create(client)
+    response = client.post(path + "/assets", content=photo(), headers={"Content-Type": "application/octet-stream"})
+    assert response.status_code == 201
+
+
+def test_copy_declines_stale_or_invalid_brief_before_billing(client, monkeypatch):
+    path = create(client)
+    saved = save(client, path, product="玻璃杯", selling="容量 300 mL")
+    draft = Mock(return_value={"headline": "玻璃杯"})
+    monkeypatch.setattr(bailian, "generate_copy", draft)
+    assert client.post(path + "/copy", json={"revision": 1}).status_code == 409
+    assert client.post(path + "/copy", json={"product": "保温杯"}).status_code == 422
+    draft.assert_not_called()
+    response = client.post(path + "/copy", json={"revision": saved.json()["revision"]})
+    assert response.status_code == 200
+    draft.assert_called_once()
+    assert draft.call_args.args[0]["product"] == "玻璃杯"
 
 
 def test_upload_validates_content_and_strips_metadata(client):

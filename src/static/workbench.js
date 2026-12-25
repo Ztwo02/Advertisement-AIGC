@@ -326,7 +326,7 @@ $('write').onclick = async () => {
   sync()
   try {
     await flush()
-    const draft = await request(path()+'/copy','POST',{})
+    const draft = await request(path()+'/copy','POST',{revision:project.revision})
     const body = modal('文案建议')
     body.append(element('p','muted','请核对商品信息。采用后仍可修改或撤销。'))
     for (const [key,label] of Object.entries({headline:'主标题',subhead:'副标题',cta:'行动按钮',prompt:'画面描述'})) {
